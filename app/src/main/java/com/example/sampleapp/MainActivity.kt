@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
 
     private fun reloadAllWebViews() {
         webViewsState.forEach { wv ->
-            wv.loadUrl("https://www.instagram.com/accounts/emailsignup/")
+            wv.loadUrl("https://www.instagram.com/")
         }
     }
 
@@ -224,7 +224,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        loadUrl("https://www.instagram.com/accounts/emailsignup/")
+                        loadUrl("https://www.instagram.com/")
                         webViewsState = webViewsState + this
                     }
                 }
