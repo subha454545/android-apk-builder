@@ -1,8 +1,11 @@
 package com.example.sampleapp
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -29,6 +32,9 @@ class MainActivity : ComponentActivity() {
     private var showClearDialog by mutableStateOf(false)
     private var showLangDialog by mutableStateOf(false)
 
+    // Wait time (milliseconds) after page finishes loading before injecting JS
+    private val waitTimeMs = 4000L
+
     private val pickTxtLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -48,7 +54,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         numbersState = NumberStore.currentBatch(this)
-        setContent { MaterialTheme { AppScreen() } }
+        setContent {
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                AppScreen()
+            }
+        }
     }
 
     private fun reloadAllWebViews() {
@@ -59,7 +69,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     fun AppScreen() {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(Color.White)) {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     InstagramPane(
@@ -160,47 +170,87 @@ class MainActivity : ComponentActivity() {
     @Composable
     fun InstagramPane(number: String, modifier: Modifier = Modifier) {
         val currentNumber by rememberUpdatedState(number)
-        AndroidView(
-            modifier = modifier.background(Color.White).padding(1.dp),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
-                    settings.userAgentString =
-                        "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36"
+        var isLoading by remember { mutableStateOf(true) }
 
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            if (url?.contains("/accounts/signup/phone") == true && currentNumber.isNotBlank()) {
-                                view?.evaluateJavascript(fillJs(currentNumber), null)
+        Box(modifier = modifier.background(Color.White).padding(1.dp)) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.WHITE)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.userAgentString =
+                            "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36"
+
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(
+                                view: WebView?,
+                                url: String?,
+                                favicon: Bitmap?
+                            ) {
+                                isLoading = true
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                isLoading = false
+
+                                if (url?.contains("/accounts/signup/phone") == true && currentNumber.isNotBlank()) {
+                                    // Wait before injecting JS so Instagram's React DOM is ready
+                                    Handler(Looper.getMainLooper()).postDelayed({
+                                        view?.evaluateJavascript(fillJs(currentNumber), null)
+                                    }, waitTimeMs)
+                                }
                             }
                         }
+
+                        loadUrl("https://www.instagram.com/accounts/signup/phone")
+                        webViewsState = webViewsState + this
                     }
-                    loadUrl("https://www.instagram.com/accounts/signup/phone")
-                    webViewsState = webViewsState + this
                 }
+            )
+
+            if (isLoading) {
+                Text(
+                    text = "Loading Instagram...",
+                    modifier = Modifier.align(Alignment.Center),
+                    color = Color.DarkGray
+                )
             }
-        )
+        }
     }
 
     private fun fillJs(num: String): String {
         val safe = num.replace("'", "\\'")
         return """
             (function() {
-              const input = document.querySelector('input[name="tel"]')
-                         || document.querySelector('input[type="tel"]')
-                         || document.querySelector('input[aria-label="Mobile number"]');
-              if (input) {
-                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+              function tryFill() {
+                const input = document.querySelector('input[name="tel"]')
+                           || document.querySelector('input[type="tel"]')
+                           || document.querySelector('input[aria-label="Mobile number"]');
+                if (!input) return false;
+
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                 setter.call(input, '$safe');
                 input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+
+                const btns = Array.from(document.querySelectorAll('button'));
+                const next = btns.find(b => b.textContent.trim().toLowerCase() === 'next');
+                if (next) next.click();
+                return true;
               }
-              const btns = Array.from(document.querySelectorAll('button'));
-              const next = btns.find(b => b.textContent.trim().toLowerCase() === 'next');
-              if (next) next.click();
+
+              if (!tryFill()) {
+                let tries = 0;
+                const timer = setInterval(() => {
+                  tries++;
+                  if (tryFill() || tries >= 10) clearInterval(timer);
+                }, 1000);
+              }
             })();
         """.trimIndent()
     }
