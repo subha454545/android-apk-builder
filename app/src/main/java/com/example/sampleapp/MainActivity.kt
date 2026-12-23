@@ -6,6 +6,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -32,8 +35,8 @@ class MainActivity : ComponentActivity() {
     private var showClearDialog by mutableStateOf(false)
     private var showLangDialog by mutableStateOf(false)
 
-    // Wait time (milliseconds) after page finishes loading before injecting JS
-    private val waitTimeMs = 4000L
+    // Wait time after page finished before injecting JS
+    private val waitTimeMs = 5000L
 
     private val pickTxtLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -170,7 +173,6 @@ class MainActivity : ComponentActivity() {
     @Composable
     fun InstagramPane(number: String, modifier: Modifier = Modifier) {
         val currentNumber by rememberUpdatedState(number)
-        var isLoading by remember { mutableStateOf(true) }
 
         Box(modifier = modifier.background(Color.White).padding(1.dp)) {
             AndroidView(
@@ -182,8 +184,12 @@ class MainActivity : ComponentActivity() {
                         settings.domStorageEnabled = true
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.mediaPlaybackRequiresUserGesture = false
                         settings.userAgentString =
-                            "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36"
+                            "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36"
+
+                        webChromeClient = WebChromeClient()
 
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(
@@ -191,19 +197,30 @@ class MainActivity : ComponentActivity() {
                                 url: String?,
                                 favicon: Bitmap?
                             ) {
-                                isLoading = true
+                                // no loading overlay; page paints directly
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                isLoading = false
-
-                                if (url?.contains("/accounts/signup/phone") == true && currentNumber.isNotBlank()) {
-                                    // Wait before injecting JS so Instagram's React DOM is ready
+                                // Instagram may redirect; trigger on any instagram.com URL
+                                if (!url.isNullOrEmpty() && url.contains("instagram.com") && currentNumber.isNotBlank()) {
                                     Handler(Looper.getMainLooper()).postDelayed({
                                         view?.evaluateJavascript(fillJs(currentNumber), null)
                                     }, waitTimeMs)
                                 }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Load error: ${error?.description}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }
 
@@ -212,14 +229,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             )
-
-            if (isLoading) {
-                Text(
-                    text = "Loading Instagram...",
-                    modifier = Modifier.align(Alignment.Center),
-                    color = Color.DarkGray
-                )
-            }
         }
     }
 
