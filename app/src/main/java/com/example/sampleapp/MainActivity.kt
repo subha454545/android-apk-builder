@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -66,7 +67,7 @@ class MainActivity : ComponentActivity() {
 
     private fun reloadAllWebViews() {
         webViewsState.forEach { wv ->
-            wv.loadUrl("https://www.instagram.com/")
+            wv.loadUrl("https://www.instagram.com/accounts/signup/phone")
         }
     }
 
@@ -119,10 +120,13 @@ class MainActivity : ComponentActivity() {
                 text = { Text("WebView data will be cleared. The current 4 numbers will still be used.") },
                 confirmButton = {
                     TextButton(onClick = {
+                        val cookieManager = CookieManager.getInstance()
                         webViewsState.forEach { wv ->
                             wv.clearCache(true)
                             wv.clearHistory()
+                            cookieManager.setCookie("https://www.instagram.com", "; Max-Age=0")
                         }
+                        cookieManager.flush()
                         reloadAllWebViews()
                         numbersState = NumberStore.currentBatch(this@MainActivity, advance = false)
                         showClearDialog = false
@@ -180,14 +184,28 @@ class MainActivity : ComponentActivity() {
                 factory = { ctx ->
                     WebView(ctx).apply {
                         setBackgroundColor(android.graphics.Color.WHITE)
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        settings.javaScriptCanOpenWindowsAutomatically = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.userAgentString =
-                            "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36"
+
+                        // Enable third-party cookies (critical for Instagram login/signup)
+                        val cookieManager = CookieManager.getInstance()
+                        cookieManager.setAcceptCookie(true)
+                        cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                            javaScriptCanOpenWindowsAutomatically = true
+                            mediaPlaybackRequiresUserGesture = false
+                            databaseEnabled = true
+                            setSupportZoom(false)
+                            builtInZoomControls = false
+                            displayZoomControls = false
+
+                            // Clean Mobile Chrome User-Agent (removes "wv" WebView token)
+                            userAgentString =
+                                "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                        }
 
                         webChromeClient = WebChromeClient()
 
@@ -197,12 +215,13 @@ class MainActivity : ComponentActivity() {
                                 url: String?,
                                 favicon: Bitmap?
                             ) {
-                                // no loading overlay; page paints directly
+                                // Let the page paint directly
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                // Instagram may redirect; trigger on any instagram.com URL
+                                CookieManager.getInstance().flush()
+
                                 if (!url.isNullOrEmpty() && url.contains("instagram.com") && currentNumber.isNotBlank()) {
                                     Handler(Looper.getMainLooper()).postDelayed({
                                         view?.evaluateJavascript(fillJs(currentNumber), null)
@@ -224,7 +243,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        loadUrl("https://www.instagram.com/")
+                        loadUrl("https://www.instagram.com/accounts/signup/phone")
                         webViewsState = webViewsState + this
                     }
                 }
